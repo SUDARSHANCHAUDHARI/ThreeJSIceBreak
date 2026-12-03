@@ -1,0 +1,6 @@
+# Security headers for Cloudflare Pages (same set as MyLoyKrathong).
+# No CSP yet: three.js loads from cdn.jsdelivr.net (and fonts from Google Fonts where used).
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
