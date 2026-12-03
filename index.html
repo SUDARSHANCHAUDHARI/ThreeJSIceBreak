@@ -1,0 +1,673 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ice Break</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+[hidden] { display: none !important; }
+/* Layout: full-bleed frozen lake under a winter sky; a hint pill top-centre, settings card bottom-left (full width on phones). Single light look by choice, to match the snow. */
+:root {
+  --ink: #16202a;
+  --ink-dim: rgba(22, 32, 42, .62);
+  --card: rgba(240, 245, 249, .78);
+  --edge: rgba(22, 32, 42, .14);
+  --accent: #1f5f8b;
+  --on-accent: #f0f5f9;
+  --font-display: "Instrument Serif", ui-serif, Georgia, serif;
+  --font-data: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  color-scheme: light;
+}
+html, body { height: 100%; }
+body { background: #c9d4de; color: var(--ink); font-family: var(--font-data); overflow: hidden; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.menu-btn {
+  position: fixed; left: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  width: 44px; height: 44px; display: grid; place-items: center; cursor: pointer; color: var(--ink);
+  background: var(--card); border: 1px solid var(--edge); border-radius: 12px;
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+}
+.menu-btn:hover { border-color: var(--ink-dim); }
+.menu-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.menu-btn .bars { position: relative; width: 18px; height: 12px; }
+.menu-btn .bars span {
+  position: absolute; left: 0; width: 100%; height: 2px; border-radius: 2px; background: currentColor;
+  transition: transform .2s ease, opacity .2s ease, top .2s ease;
+}
+.menu-btn .bars span:nth-child(1) { top: 0; }
+.menu-btn .bars span:nth-child(2) { top: 5px; }
+.menu-btn .bars span:nth-child(3) { top: 10px; }
+.menu-btn[aria-expanded="true"] .bars span:nth-child(1) { top: 5px; transform: rotate(45deg); }
+.menu-btn[aria-expanded="true"] .bars span:nth-child(2) { opacity: 0; }
+.menu-btn[aria-expanded="true"] .bars span:nth-child(3) { top: 5px; transform: rotate(-45deg); }
+@media (prefers-reduced-motion: reduce) { .menu-btn .bars span { transition: none; } }
+
+.panel {
+  position: fixed; left: 16px; bottom: calc(16px + 44px + 8px + env(safe-area-inset-bottom, 0px));
+  max-height: calc(100% - 100px); overflow-y: auto;
+  width: min(300px, calc(100% - 32px));
+  display: grid; gap: 10px; padding: 14px;
+  background: var(--card); border: 1px solid var(--edge); border-radius: 12px;
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+}
+.panel h1 { margin: 0; font: 400 1.4rem/1 var(--font-display); }
+.field { display: grid; gap: 4px; }
+.field-label, .row label { font-size: .64rem; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-dim); }
+.row { display: grid; grid-template-columns: 80px 1fr 40px; align-items: center; gap: 8px; }
+.row input[type="range"] { width: 100%; accent-color: var(--accent); min-width: 0; }
+.row output { font-size: .72rem; text-align: right; font-variant-numeric: tabular-nums; }
+.panel input:focus-visible, .seg button:focus-visible, .panel .wide:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 2px; border: 1px solid var(--edge); border-radius: 8px; background: rgba(22, 32, 42, .04); }
+.seg button {
+  font: 500 .8rem/1 var(--font-data); color: var(--ink-dim);
+  background: transparent; border: 0; border-radius: 6px; padding: 7px 8px; cursor: pointer;
+}
+.seg button:hover { color: var(--ink); }
+.seg button[aria-pressed="true"] { color: var(--on-accent); background: var(--accent); }
+.panel .wide { font: 500 .85rem/1 var(--font-data); color: var(--on-accent); background: var(--accent); border: 0; border-radius: 8px; padding: 10px; cursor: pointer; }
+.note { margin: 0; font-size: .64rem; line-height: 1.5; color: var(--ink-dim); }
+@media (max-width: 480px) { .panel { width: calc(100% - 32px); gap: 8px; padding: 12px; } }
+
+.hint {
+  position: fixed; left: 50%; top: calc(18px + env(safe-area-inset-top, 0px)); transform: translateX(-50%);
+  margin: 0; padding: 8px 14px; border-radius: 999px; background: var(--card); border: 1px solid var(--edge);
+  font-size: .74rem; white-space: nowrap; pointer-events: none; transition: opacity .5s ease;
+}
+.hint.gone { opacity: 0; }
+
+.nogl {
+  position: fixed; inset: 0; display: grid; place-items: center; padding: 16px;
+  text-align: center; color: var(--ink-dim); font-size: .95rem;
+}
+</style>
+</head>
+<body>
+
+<canvas id="c" tabindex="0" aria-label="A frozen lake under a low winter sun. Tap the ice to crack it; the middle breaks into pieces that tip, bob and float in the dark water. Tap a floating piece to push it under. Drag to look around, scroll to zoom. Enter cracks the ice near the middle."></canvas>
+
+<button class="menu-btn" id="menu" type="button" aria-label="Settings" aria-expanded="false" aria-controls="panel">
+  <span class="bars" aria-hidden="true"><span></span><span></span><span></span></span>
+</button>
+
+<form class="panel" id="panel" autocomplete="off" hidden>
+  <h1>Ice Break</h1>
+  <div class="row"><label for="force">Hole size</label><input id="force" type="range" min="0.5" max="1.6" step="0.05" value="1"><output for="force" id="force-v">1.00</output></div>
+  <div class="field">
+    <span class="field-label" id="water-label">Water</span>
+    <div class="seg" role="group" aria-labelledby="water-label">
+      <button type="button" data-water="calm" aria-pressed="true">Calm</button>
+      <button type="button" data-water="breeze" aria-pressed="false">Breeze</button>
+    </div>
+  </div>
+  <button type="button" class="wide" id="reset">Freeze it again</button>
+  <p class="note">Lake ice 12 cm thick under 1.5 cm of snow. Ice is 917 kg/m³ and water 1000, so a loose piece floats 11.5 cm deep, its snow level with the unbroken ice. Photos and light: Poly Haven (CC0).</p>
+</form>
+
+<p class="hint" id="hint">Tap the ice</p>
+
+<div class="nogl" id="nogl" hidden>This page needs WebGL. Turn on hardware acceleration in your browser, then reload.</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GroundedSkybox } from 'three/addons/objects/GroundedSkybox.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { Water } from 'three/addons/objects/Water.js';
+
+const canvas = document.getElementById('c');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+} catch (err) {
+  document.getElementById('nogl').hidden = false;
+  throw err;
+}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+/* ---------- physics: floating ice ----------
+   Lake ice 12 cm thick under 1.5 cm of snow. Each piece's outline points plus its centre are columns; each
+   column feels the weight of the water it pushes aside (Archimedes), applied halfway down its wet part, and
+   water drag damps the bobbing. A flat piece settles with AREAL / RHO_WATER of its height under water,
+   which leaves its snowy top level with the unbroken ice. */
+const RHO_ICE = 917, RHO_SNOW = 300, RHO_WATER = 1000, G = 9.8;
+const ICE_T = 0.12, SNOW_T = 0.015, T = ICE_T + SNOW_T;
+const AREAL = RHO_ICE * ICE_T + RHO_SNOW * SNOW_T;   // kg per m² of ice sheet
+const WATER_Y = -(T - AREAL / RHO_WATER);            // the unbroken sheet floats with its top at y = 0
+const LIN_DRAG = 1.6, ANG_DRAG = 2.4;
+const UP = new THREE.Vector3(0, 1, 0);
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _p = new THREE.Vector3(), _f = new THREE.Vector3(), _q = new THREE.Quaternion();
+function stepPiece(b, dt) {
+  const force = new THREE.Vector3(0, -b.mass * G, 0);
+  const torque = new THREE.Vector3();
+  const colArea = b.area / b.cols.length;
+  for (const c of b.cols) {
+    _a.set(c[0], -T / 2, c[1]).applyQuaternion(b.quat).add(b.pos);   // bottom of the column
+    _b.set(c[0], T / 2, c[1]).applyQuaternion(b.quat).add(b.pos);    // top of the column
+    const span = Math.max(_b.y - _a.y, 1e-6);
+    const wet = THREE.MathUtils.clamp(WATER_Y - _a.y, 0, span);
+    if (wet <= 0) continue;
+    const lift = RHO_WATER * G * colArea * wet * (T / span);   // a tilted column still holds T of ice
+    _p.copy(_a).lerp(_b, wet / span / 2).sub(b.pos);
+    force.y += lift;
+    torque.add(_f.crossVectors(_p, UP).multiplyScalar(lift));
+  }
+  force.addScaledVector(b.vel, -LIN_DRAG * b.mass);
+  torque.addScaledVector(b.ang, -ANG_DRAG * b.inertia);
+  b.vel.addScaledVector(force, dt / b.mass);
+  b.ang.addScaledVector(torque, dt / b.inertia);
+  b.pos.addScaledVector(b.vel, dt);
+  const w = b.ang.length();
+  if (w > 1e-9) {
+    _q.setFromAxisAngle(_f.copy(b.ang).divideScalar(w), w * dt);
+    b.quat.premultiply(_q).normalize();
+  }
+}
+// A piece's mass, area and moment of inertia from its outline (x, z) about its centroid.
+function slabFrom(outline) {
+  let a = 0, cx = 0, cz = 0;
+  for (let i = 0; i < outline.length; i++) {
+    const [x1, z1] = outline[i], [x2, z2] = outline[(i + 1) % outline.length];
+    const cr = x1 * z2 - x2 * z1;
+    a += cr; cx += (x1 + x2) * cr; cz += (z1 + z2) * cr;
+  }
+  a /= 2; cx /= 6 * a; cz /= 6 * a;
+  const area = Math.abs(a);
+  const local = outline.map(([x, z]) => [x - cx, z - cz]);
+  let r2 = 0;
+  for (const [x, z] of local) r2 += x * x + z * z;
+  r2 /= local.length;
+  const mass = AREAL * area;
+  return { cx, cz, area, mass, inertia: mass * (r2 / 2 + (T * T) / 12), cols: [...local, [0, 0]], local };
+}
+
+/* ---------- cracks ----------
+   Jagged spokes out from the tap, joined near it by partial jagged rings. Everything inside the outer ring
+   breaks free as pieces built from the same jagged lines, so each hole edge is a crack; the spokes run on past
+   the ring as cracks only. */
+function polyArea(poly) {
+  let a = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const [x1, y1] = poly[i], [x2, y2] = poly[(i + 1) % poly.length];
+    a += x1 * y2 - x2 * y1;
+  }
+  return a / 2;
+}
+function iceCrack(px, pz, holeR, rand) {
+  const spokes = 8 + Math.floor(rand() * 6);
+  const K = 3 + Math.floor(rand() * 3);
+  const base = rand() * Math.PI * 2;
+  const angles = [];
+  for (let i = 0; i < spokes; i++) angles.push(base + ((i + (rand() - 0.5) * 0.6) / spokes) * Math.PI * 2);
+  const seg = 0.12;
+  const jag = (a, b) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    const n = Math.min(8, Math.floor(len / seg));
+    const out = [a];
+    for (let s = 1; s < n; s++) {
+      const t = s / n, off = (rand() - 0.5) * (len / n) * 0.5;
+      out.push([a[0] + dx * t - (dy / len) * off, a[1] + dy * t + (dx / len) * off]);
+    }
+    out.push(b);
+    return out;
+  };
+  const pt = angles.map((a) => {
+    const row = [[px, pz]];
+    for (let k = 1; k <= K; k++) {
+      const r = holeR * Math.pow(k / K, 1.2) * (k === K ? 1 + (rand() - 0.5) * 0.3 : 1 + (rand() - 0.5) * 0.15);
+      row.push([px + Math.cos(a) * r, pz + Math.sin(a) * r]);
+    }
+    return row;
+  });
+  const spokeEdge = [], ringEdge = [], ringKept = [];
+  for (let i = 0; i < spokes; i++) {
+    const j = (i + 1) % spokes;
+    spokeEdge.push([]); ringEdge.push([null]); ringKept.push([false]);
+    // Spokes start straight from the tap: there they are too close together to wiggle without crossing.
+    for (let k = 0; k < K; k++) spokeEdge[i].push(k === 0 ? [pt[i][0], pt[i][1]] : jag(pt[i][k], pt[i][k + 1]));
+    for (let k = 1; k <= K; k++) {
+      ringEdge[i].push(jag(pt[i][k], pt[j][k]));
+      ringKept[i].push(k === K || rand() < 0.65);
+    }
+  }
+  const follow = (poly, line) => { for (let s = 1; s < line.length; s++) poly.push(line[s]); };
+  const rev = (line) => line.slice().reverse();
+  const cells = [], lines = [];
+  for (let i = 0; i < spokes; i++) {
+    const j = (i + 1) % spokes;
+    let k0 = 0;
+    for (let k1 = 1; k1 <= K; k1++) {
+      if (!ringKept[i][k1]) continue;
+      const poly = [pt[i][k0]];
+      for (let k = k0; k < k1; k++) follow(poly, spokeEdge[i][k]);
+      follow(poly, ringEdge[i][k1]);
+      for (let k = k1 - 1; k >= k0; k--) follow(poly, rev(spokeEdge[j][k]));
+      if (k0 > 0) follow(poly, rev(ringEdge[i][k0]));
+      poly.pop();
+      cells.push(poly);
+      k0 = k1;
+    }
+    for (let k = 0; k < K; k++) lines.push(spokeEdge[i][k]);
+    for (let k = 1; k <= K; k++) if (ringKept[i][k]) lines.push(ringEdge[i][k]);
+    // The crack runs on into the solid ice, wandering, sometimes forking.
+    let a = angles[i], p = pt[i][K];
+    const length = holeR * (0.6 + rand() * 1.8);
+    const run = [p];
+    for (let s = 0; s < 8; s++) {
+      a += (rand() - 0.5) * 0.4;
+      p = [p[0] + Math.cos(a) * (length / 8), p[1] + Math.sin(a) * (length / 8)];
+      run.push(p);
+      if (s === 3 && rand() < 0.4) {
+        const ba = a + (rand() < 0.5 ? -1 : 1) * (0.35 + rand() * 0.4), bl = length * (0.2 + rand() * 0.3);
+        lines.push(jag(p, [p[0] + Math.cos(ba) * bl, p[1] + Math.sin(ba) * bl]));
+      }
+    }
+    lines.push(run);
+  }
+  const outline = [pt[0][K]];
+  for (let i = 0; i < spokes; i++) follow(outline, ringEdge[i][K]);
+  outline.pop();
+  return { cells, lines, outline };
+}
+function inPoly(x, z, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, zi] = poly[i], [xj, zj] = poly[j];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+
+/* ---------- light and surroundings: a real photographed frozen lake ----------
+   Poly Haven "Winter Lake 01" (CC0): a 360° HDR photo taken on a snow-covered lake at dusk. The HDR lights
+   everything and fills every reflection; a 4k photo of the same scene is the visible surroundings, turned into a
+   flat lake floor by GroundedSkybox. The sun sits low behind cloud, 15° up; the shadow light points from there. */
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 2000);
+const SUN = new THREE.Vector3(0.8135, 0.2655, 0.5174).normalize();   // brightest 0.05% of the HDR, see README
+
+fetch('textures/winter_lake_01_1k.hdr.b64.txt')
+  .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.text(); })
+  .then((b64) => {
+    // Artifacts do not serve .hdr files, so the HDR travels as base64 text and is handed to RGBELoader as a blob.
+    const bin = Uint8Array.from(atob(b64.replace(/\s+/g, '')), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bin]));
+    new RGBELoader().load(url, (hdr) => {
+      hdr.mapping = THREE.EquirectangularReflectionMapping;
+      scene.environment = hdr;
+      URL.revokeObjectURL(url);
+    });
+  })
+  .catch((err) => console.error('Ice Break: textures/winter_lake_01_1k.hdr.b64.txt did not load.', err));
+
+const EYE = 1.7;   // the photo was taken about this high above the ice
+const texLoader = new THREE.TextureLoader();
+const load = (file, srgb) => {
+  const t = texLoader.load(`textures/${file}`, undefined, () => console.error(`Ice Break: textures/${file} did not load.`));
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+};
+const lakePhoto = load('winter_lake_01_4k.jpg', true);
+lakePhoto.mapping = THREE.EquirectangularReflectionMapping;
+const surroundings = new GroundedSkybox(lakePhoto, EYE, 400);
+surroundings.material.toneMapped = false;   // the photo is already exposed for display
+surroundings.position.y = EYE - 0.05;        // its floor sits just under the water, so open water shows in holes
+scene.add(surroundings);
+
+const sun = new THREE.DirectionalLight(0xffe0c2, 1.3);
+sun.position.copy(SUN).multiplyScalar(30);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = sun.shadow.camera.bottom = -8;
+sun.shadow.camera.right = sun.shadow.camera.top = 8;
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 80;
+sun.shadow.bias = -0.0003;
+sun.shadow.normalBias = 0.02;
+sun.shadow.radius = 6;   // the sun is behind thin cloud, so shadows are soft
+scene.add(sun);
+
+/* ---------- open water under the ice ---------- */
+const WATER_R = 6.6;
+const waterNormals = load('waternormals.jpg', false);
+waterNormals.wrapS = waterNormals.wrapT = THREE.RepeatWrapping;
+const water = new Water(new THREE.CircleGeometry(WATER_R, 96), {
+  textureWidth: 1024, textureHeight: 1024, waterNormals, sunDirection: SUN.clone(), sunColor: 0xffe8d0,
+  waterColor: 0x0a1a22, distortionScale: 0.5, fog: false,
+});
+water.rotation.x = -Math.PI / 2;
+water.position.y = WATER_Y;
+scene.add(water);
+
+/* ---------- the snow-covered ice ----------
+   Poly Haven "Snow 02" (CC0), photo-scanned: colour, normal and roughness maps, one tile per 2 m. Two
+   canvases cover the 16 m square around the middle: the mask (white = ice, black = hole, fading out at the rim
+   into the photo's own lake floor) and the cracks, which darken the snow where water seeps up into it. */
+const ZONE = 16, TILE = 2, CRACK_PX = 2048, MASK_PX = 1024;
+const crackC = document.createElement('canvas'), maskC = document.createElement('canvas');
+crackC.width = crackC.height = CRACK_PX; maskC.width = maskC.height = MASK_PX;
+const crackX = crackC.getContext('2d'), maskX = maskC.getContext('2d');
+const toCrackPx = (x, z) => [((x / ZONE) + 0.5) * CRACK_PX, ((z / ZONE) + 0.5) * CRACK_PX];
+const toMaskPx = (x, z) => [((x / ZONE) + 0.5) * MASK_PX, ((z / ZONE) + 0.5) * MASK_PX];
+const FADE_IN = 6.8, FADE_OUT = 7.9;   // metres from the middle; open water never reaches the fade
+function clearIce() {
+  crackX.fillStyle = '#000';
+  crackX.fillRect(0, 0, CRACK_PX, CRACK_PX);
+  maskX.fillStyle = '#000';
+  maskX.fillRect(0, 0, MASK_PX, MASK_PX);
+  const c = MASK_PX / 2, g = maskX.createRadialGradient(c, c, (FADE_IN / ZONE) * MASK_PX, c, c, (FADE_OUT / ZONE) * MASK_PX);
+  g.addColorStop(0, '#fff'); g.addColorStop(1, '#000');
+  maskX.fillStyle = g;
+  maskX.fillRect(0, 0, MASK_PX, MASK_PX);
+}
+clearIce();
+const crackTex = new THREE.CanvasTexture(crackC);
+const maskTex = new THREE.CanvasTexture(maskC);
+
+const snowMaps = (repeat, offset) => {
+  const maps = { map: load('snow_02_diff_2k.jpg', true), normalMap: load('snow_02_nor_gl_1k.jpg', false), roughnessMap: load('snow_02_rough_1k.jpg', false) };
+  for (const t of Object.values(maps)) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(repeat, repeat);
+    t.offset.set(offset, offset);
+  }
+  return maps;
+};
+// Darken the snow along cracks (wet slush, a little shinier). The crack canvas is read through its own UVs:
+// uv * uCrackRepeat + uCrackOffset, so the plane and the loose pieces line up with the same canvas.
+function withCracks(mat, repeat, offset) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.tCrack = { value: crackTex };
+    sh.uniforms.uCrackRepeat = { value: new THREE.Vector2(repeat, repeat) };
+    sh.uniforms.uCrackOffset = { value: new THREE.Vector2(offset, offset) };
+    sh.vertexShader = 'uniform vec2 uCrackRepeat, uCrackOffset;\nvarying vec2 vCrackUv;\n' + sh.vertexShader
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvCrackUv = uv * uCrackRepeat + uCrackOffset;');
+    sh.fragmentShader = 'uniform sampler2D tCrack;\nvarying vec2 vCrackUv;\n' + sh.fragmentShader
+      .replace('#include <map_fragment>', '#include <map_fragment>\nfloat slush = texture2D(tCrack, vCrackUv).r;\ndiffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.38, 0.46, 0.52), slush);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.22, slush);');
+    if (!sh.fragmentShader.includes('slush')) console.error('Ice Break: a three.js shader chunk was not found; cracks will not show.');
+  };
+  return mat;
+}
+// The unbroken sheet: plane UVs run 0..1 across the 16 m square, so the snow repeats ZONE / TILE times.
+const sheet = new THREE.Mesh(new THREE.PlaneGeometry(ZONE, ZONE),
+  withCracks(new THREE.MeshStandardMaterial({ ...snowMaps(ZONE / TILE, 0), roughness: 1, alphaMap: maskTex, transparent: true, alphaTest: 0.02 }), 1, 0));
+sheet.rotation.x = -Math.PI / 2;
+sheet.receiveShadow = true;
+scene.add(sheet);
+// Loose pieces: their top UVs are world (x, -z) in metres, so the same tiles need 1 / TILE and an offset of
+// ZONE / TILE / 2 to line up with the sheet, and the crack canvas 1 / ZONE and 0.5.
+const pieceTop = withCracks(new THREE.MeshStandardMaterial({ ...snowMaps(1 / TILE, ZONE / TILE / 2), roughness: 1 }), 1 / ZONE, 0.5);
+
+// The broken edge, seen from the side: a band of snow over clear, faintly green-blue lake ice.
+const edgeC = document.createElement('canvas');
+edgeC.width = 64; edgeC.height = 256;
+(() => {
+  const g = edgeC.getContext('2d');
+  const snowRows = Math.round((SNOW_T / T) * 256);
+  const ice = g.createLinearGradient(0, 0, 0, 256 - snowRows);
+  ice.addColorStop(0, '#1f3d47'); ice.addColorStop(1, '#6f9fa8');
+  g.fillStyle = ice; g.fillRect(0, 0, 64, 256 - snowRows);
+  for (let i = 0; i < 300; i++) {   // bubbles and streaks frozen into the ice
+    g.fillStyle = `rgba(220,240,245,${0.15 + Math.random() * 0.35})`;
+    g.fillRect(Math.random() * 64, Math.random() * (256 - snowRows), 1 + Math.random() * 2, 1 + Math.random() * 4);
+  }
+  g.fillStyle = '#eef3f6'; g.fillRect(0, 256 - snowRows, 64, snowRows);   // snow on top (canvas bottom = slab top)
+  g.fillStyle = 'rgba(160,190,200,.6)'; g.fillRect(0, 256 - snowRows - 2, 64, 3);   // wet line where snow meets ice
+})();
+const edgeTex = new THREE.CanvasTexture(edgeC);
+edgeTex.colorSpace = THREE.SRGBColorSpace;
+edgeTex.wrapS = THREE.RepeatWrapping;
+// ExtrudeGeometry side UVs have v = 1 - depth; map that to 0 at the top of the slab and 1 at its bottom.
+const pieceEdgeTex = edgeTex.clone();
+pieceEdgeTex.repeat.set(4, 1 / T);
+pieceEdgeTex.offset.set(0, -(1 - T) / T);
+const edgeLook = { roughness: 0.18, metalness: 0, clearcoat: 0.7, clearcoatRoughness: 0.1 };
+const pieceSide = new THREE.MeshPhysicalMaterial({ ...edgeLook, map: pieceEdgeTex });
+const wallMat = new THREE.MeshPhysicalMaterial({ ...edgeLook, map: edgeTex, side: THREE.DoubleSide });
+
+// The water reflects the sky and the floating pieces, not the sheet lying just above it.
+const waterRender = water.onBeforeRender;
+water.onBeforeRender = function (...args) {
+  sheet.visible = false;
+  waterRender.apply(this, args);
+  sheet.visible = true;
+};
+
+/* ---------- breaking ---------- */
+const settings = { force: 1 };
+let pieces = [], holes = [], walls = [];
+const growing = [];
+const MAX_PIECES = 420, TAP_R = 4.6, PIECE_R = 6.3;
+
+function crackAt(x, z) {
+  const rand = Math.random;
+  const holeR = (0.55 + rand() * 0.35) * settings.force;
+  const { cells, lines, outline } = iceCrack(x, z, holeR, rand);
+  const segs = [];
+  for (const l of lines) for (let s = 0; s + 1 < l.length; s++) segs.push({ a: l[s], b: l[s + 1], d: Math.hypot(l[s][0] - x, l[s][1] - z) });
+  segs.sort((p, q) => p.d - q.d);
+  growing.push({ segs, drawn: 0, t: 0, cells, outline, x, z, holeR });
+  hint.classList.add('gone');
+}
+function drawSeg(s) {
+  const [ax, ay] = toCrackPx(...s.a), [bx, by] = toCrackPx(...s.b);
+  crackX.lineCap = 'round';
+  crackX.strokeStyle = 'rgba(255,0,0,.22)'; crackX.lineWidth = 11;   // water soaking out into the snow
+  crackX.beginPath(); crackX.moveTo(ax, ay); crackX.lineTo(bx, by); crackX.stroke();
+  crackX.strokeStyle = 'rgba(255,0,0,.95)'; crackX.lineWidth = 2.6;
+  crackX.beginPath(); crackX.moveTo(ax, ay); crackX.lineTo(bx, by); crackX.stroke();
+}
+// The edge of a new hole, from the snow top down past the waterline, wherever it meets unbroken ice.
+function addWall(outline, before) {
+  const pos = [], uv = [], idx = [];
+  const bottom = WATER_Y - 0.02;
+  for (let i = 0; i < outline.length; i++) {
+    const p = outline[i], q = outline[(i + 1) % outline.length];
+    const mx = (p[0] + q[0]) / 2, mz = (p[1] + q[1]) / 2;
+    if (before.some((h) => inPoly(mx, mz, h))) continue;
+    const len = Math.hypot(q[0] - p[0], q[1] - p[1]), n = pos.length / 3;
+    pos.push(p[0], 0, p[1], q[0], 0, q[1], p[0], bottom, p[1], q[0], bottom, q[1]);
+    uv.push(0, 0, len, 0, 0, -bottom / T, len, -bottom / T);
+    idx.push(n, n + 2, n + 1, n + 1, n + 2, n + 3);
+  }
+  if (!idx.length) return;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, wallMat);
+  mesh.receiveShadow = true;
+  scene.add(mesh);
+  walls.push(mesh);
+}
+function breakOut(g) {
+  const before = holes.slice();
+  let made = 0;
+  for (const poly of g.cells) {
+    if (pieces.length >= MAX_PIECES) break;
+    if (poly.some(([px, pz]) => Math.hypot(px, pz) > PIECE_R)) continue;
+    const slab = slabFrom(poly);
+    if (slab.area < 0.004) continue;
+    if (before.some((h) => inPoly(slab.cx, slab.cz, h))) continue;   // already open water there
+    holes.push(poly);
+    made++;
+    maskX.fillStyle = '#000';
+    maskX.beginPath();
+    poly.forEach(([px, pz], k) => { const [mx, my] = toMaskPx(px, pz); if (k) maskX.lineTo(mx, my); else maskX.moveTo(mx, my); });
+    maskX.closePath(); maskX.fill();
+    // Shape in (x, -z), extruded up, so its top UVs are world (x, -z).
+    const shape = new THREE.Shape(poly.map(([px, pz]) => new THREE.Vector2(px, -pz)));
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: T, bevelEnabled: false, curveSegments: 1 });
+    geo.rotateX(-Math.PI / 2);
+    geo.translate(-slab.cx, -T / 2, -slab.cz);
+    const mesh = new THREE.Mesh(geo, [pieceTop, pieceSide]);
+    mesh.castShadow = mesh.receiveShadow = true;
+    scene.add(mesh);
+    // Pieces near the tap are pushed down on the side nearest it, so they tip; all drift apart a little.
+    const d = Math.hypot(slab.cx - g.x, slab.cz - g.z);
+    const near = Math.max(0, 1 - d / (g.holeR * 1.2));
+    const out = d > 1e-4 ? [(slab.cx - g.x) / d, (slab.cz - g.z) / d] : [0, 0];
+    const b = {
+      mesh, ...slab,
+      pos: new THREE.Vector3(slab.cx, -T / 2, slab.cz), quat: new THREE.Quaternion(),
+      vel: new THREE.Vector3(out[0] * 0.06, -0.3 * near * settings.force, out[1] * 0.06), ang: new THREE.Vector3(),
+    };
+    push(b, new THREE.Vector3(g.x, 0, g.z).lerp(b.pos, 0.6), 0.22 * near * settings.force);
+    pieces.push(b);
+  }
+  if (made) addWall(g.outline, before);
+  maskTex.needsUpdate = true;
+}
+// A downward push of size dv at world point p: the piece sinks a little and tips.
+function push(b, p, dv) {
+  const J = new THREE.Vector3(0, -dv * b.mass, 0);
+  b.vel.addScaledVector(J, 1 / b.mass);
+  const r = p.clone().sub(b.pos);
+  b.ang.addScaledVector(new THREE.Vector3().crossVectors(r, J), 1 / b.inertia);
+}
+function resetLake() {
+  for (const b of pieces) { scene.remove(b.mesh); b.mesh.geometry.dispose(); }
+  for (const w of walls) { scene.remove(w); w.geometry.dispose(); }
+  pieces = []; holes = []; walls = []; growing.length = 0;
+  clearIce();
+  crackTex.needsUpdate = maskTex.needsUpdate = true;
+}
+
+/* ---------- camera and input ---------- */
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.enablePan = false;
+controls.minDistance = 2.5;
+controls.maxDistance = 10;
+controls.minPolarAngle = 0.4;
+controls.maxPolarAngle = 1.38;
+controls.target.set(0, 0, 0);
+camera.position.set(-2.2, 2.3, 5.6);   // looking roughly toward the low sun, so the snow and water catch it
+
+const hint = document.getElementById('hint');
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+const icePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const hitPt = new THREE.Vector3();
+let down = null;
+canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+canvas.addEventListener('pointerup', (e) => {
+  if (!down) return;
+  const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y), ms = performance.now() - down.t;
+  down = null;
+  if (moved > 8 || ms > 450) return;   // that was a drag to look around
+  const rect = canvas.getBoundingClientRect();
+  ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  tap();
+});
+function tap() {
+  const hit = raycaster.intersectObjects(pieces.map((b) => b.mesh), false)[0];
+  if (hit) {
+    push(pieces.find((p) => p.mesh === hit.object), hit.point, 0.5);
+    return;
+  }
+  if (!raycaster.ray.intersectPlane(icePlane, hitPt)) return;
+  if (Math.hypot(hitPt.x, hitPt.z) > TAP_R) return;
+  if (holes.some((h) => inPoly(hitPt.x, hitPt.z, h))) {
+    // Open water: a splash rocks the nearby pieces.
+    for (const b of pieces) {
+      const d = Math.hypot(b.pos.x - hitPt.x, b.pos.z - hitPt.z);
+      if (d < 1.2) push(b, hitPt.clone().setY(b.pos.y), 0.22 * (1 - d / 1.2));
+    }
+    return;
+  }
+  crackAt(hitPt.x, hitPt.z);
+}
+canvas.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  for (let tries = 0; tries < 20; tries++) {
+    const x = (Math.random() - 0.5) * 5, z = (Math.random() - 0.5) * 5;
+    if (!holes.some((h) => inPoly(x, z, h))) { crackAt(x, z); break; }
+  }
+});
+
+/* ---------- panel ---------- */
+const menu = document.getElementById('menu');
+const panel = document.getElementById('panel');
+panel.addEventListener('submit', (e) => e.preventDefault());
+menu.addEventListener('click', () => {
+  const open = panel.hidden;
+  panel.hidden = !open;
+  menu.setAttribute('aria-expanded', String(open));
+});
+const forceIn = document.getElementById('force');
+forceIn.addEventListener('input', () => {
+  settings.force = Number(forceIn.value);
+  document.getElementById('force-v').textContent = settings.force.toFixed(2);
+});
+const waterButtons = [...panel.querySelectorAll('[data-water]')];
+let waterSpeed = 0.2;
+for (const btn of waterButtons) {
+  btn.addEventListener('click', () => {
+    for (const o of waterButtons) o.setAttribute('aria-pressed', String(o === btn));
+    const breeze = btn.dataset.water === 'breeze';
+    water.material.uniforms.distortionScale.value = breeze ? 1.8 : 0.5;
+    waterSpeed = breeze ? 0.7 : 0.2;
+  });
+}
+document.getElementById('reset').addEventListener('click', resetLake);
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+/* ---------- loop ---------- */
+const CRACK_SPEED = 6;   // metres per second the cracks run out (slowed down so you can watch)
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 1 / 20);
+  last = now;
+  const still = reduceMotion.matches;
+  let paint = false;
+  for (let i = growing.length - 1; i >= 0; i--) {
+    const g = growing[i];
+    g.t += dt;
+    const reach = still ? Infinity : g.t * CRACK_SPEED;
+    while (g.drawn < g.segs.length && g.segs[g.drawn].d <= reach) { drawSeg(g.segs[g.drawn]); g.drawn++; paint = true; }
+    if (!g.broken && (g.drawn >= g.segs.length || reach > g.holeR * 1.3)) { breakOut(g); g.broken = true; }
+    if (g.drawn >= g.segs.length) growing.splice(i, 1);
+  }
+  if (paint) crackTex.needsUpdate = true;
+  const sub = 4;
+  for (let k = 0; k < sub; k++) for (const b of pieces) stepPiece(b, dt / sub);
+  for (const b of pieces) { b.mesh.position.copy(b.pos); b.mesh.quaternion.copy(b.quat); }
+  if (!still) water.material.uniforms.time.value += dt * waterSpeed;
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
