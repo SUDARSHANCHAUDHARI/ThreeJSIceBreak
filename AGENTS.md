@@ -52,7 +52,7 @@ A shader or WebGL error does not show up in these checks. It only appears in the
 - Use `SUDARSHANCHAUDHARI <sunny.sudarshan@gmail.com>` for Git operations.
 - Stage files explicitly; do not use `git add .`.
 - Never commit `.env*`, credentials, private keys, host-local state, or generated caches.
-- Keep the GitHub repository private until the project owner explicitly approves public visibility.
+- This repository is **public**: the project owner approved public visibility on 2026-12-04. Everything committed here is world-readable, so never add anything that should not be.
 - Do not add GitHub Actions workflows.
 
 ## Open code-review findings (2026-11-12)
