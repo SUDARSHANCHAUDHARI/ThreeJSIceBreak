@@ -1,0 +1,67 @@
+# ThreeJSIceBreak Repository Instructions
+
+## Scope
+
+ThreeJSIceBreak is a single static page, `index.html`, plus six files in `textures/` (one HDR light, one surroundings photo, three snow maps and the water normals), with no build step. Its runtime is three.js r170 (with `OrbitControls`, `GroundedSkybox`, `RGBELoader` and `Water`; ES modules from jsDelivr through an import map, pinned to an exact version) and Google Fonts. Do not add a framework, bundler, physics library, backend or analytics unless the project owner explicitly asks.
+
+## Behavior contracts
+
+- Lake ice is 12 cm thick under 1.5 cm of snow; ice 917 kg/m³, snow 300 kg/m³, water 1000 kg/m³. A flat loose piece settles `AREAL / RHO_WATER` deep, so its snowy top ends level with the unbroken ice.
+- A loose piece bobs at its natural period, about 0.679 s for this ice, and a tilted piece rights itself and comes to rest flat.
+- Crack pieces tile the hole exactly (their areas sum to the outline's area) and no piece crosses itself.
+- Tapping the ice cracks it; tapping a floating piece pushes it under; tapping open water rocks the nearby pieces. Enter cracks the ice near the middle.
+- The light is Poly Haven's Winter Lake 01 HDRI (CC0), stored as base64 text in `textures/winter_lake_01_1k.hdr.b64.txt`. The page fetches it, decodes it to bytes and loads it with `RGBELoader` from a blob URL into `scene.environment`. No `RoomEnvironment`.
+- The visible lake is `textures/winter_lake_01_4k.jpg` (at most 4096 × 2048) on a `GroundedSkybox` whose ground sits just under the water. The shadow light and the water's sun glint point from `SUN`, the HDR's brightest pixels. If the HDR changes, find the new direction with `checks/hdr-check.mjs` and update `SUN`.
+- The snow is Poly Haven Snow 02 (`snow_02_diff_2k.jpg`, `snow_02_nor_gl_1k.jpg`, `snow_02_rough_1k.jpg`) and the water normals are three.js's `waternormals.jpg` (MIT). They load from `textures/` by relative path; keep them next to `index.html`. No canvas-painted surface where a photo texture exists.
+- The hamburger button opens and closes the settings with correct `aria-expanded`.
+- `prefers-reduced-motion` draws the cracks at once and stops the water moving.
+- When WebGL is unavailable, the page shows the `#nogl` message instead of a blank screen.
+- The owner has not approved the look yet. Change it only when asked, one part at a time.
+
+## Verification
+
+Syntax-check the module script before committing:
+
+```sh
+awk '/<script type="module">/{f=1;next}/<\/script>/{f=0}f' index.html > /tmp/icebreak-check.mjs && node --check /tmp/icebreak-check.mjs
+```
+
+The Node checks in `checks/` need three.js r170 in `checks/vendor/` (ignored by Git). From `checks/`, fetch it once:
+
+```sh
+mkdir -p vendor
+curl -sSfL https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js -o vendor/three.module.js
+curl -sSfL https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/RGBELoader.js | sed "s#from 'three'#from './three.module.js'#" > vendor/RGBELoader.js
+```
+
+Then run each check and its control from `checks/`. Each check reads `../index.html` or `../textures/`:
+
+```sh
+node ice-check.mjs              # exit 0: settle depth, bob period, a tilted piece rights itself, cracks tile 300 holes exactly
+node ice-check.mjs --control    # exit 1: ice and water densities swapped in the page code must fail
+node hdr-check.mjs              # exit 0: the HDR text decodes to a 2:1 image; prints the sun direction
+node hdr-check.mjs --control    # exit 1: the same bytes without the Radiance header must fail
+```
+
+`ice-check.mjs` cuts the page's own code from "physics" up to "light" and runs it, so keep those two section comments. `hdr-check.mjs` also takes the text path and the original Poly Haven `.hdr` to confirm they match byte for byte.
+
+A shader or WebGL error does not show up in these checks. It only appears in the browser console, so serve the folder (`python3 -m http.server`) and ask the owner to confirm the render. Do not use browser automation, screenshots, recordings or traces unless the project owner explicitly authorizes that exact action in the current request.
+
+## Repository safety
+
+- Use `SUDARSHANCHAUDHARI <sunny.sudarshan@gmail.com>` for Git operations.
+- Stage files explicitly; do not use `git add .`.
+- Never commit `.env*`, credentials, private keys, host-local state, or generated caches.
+- Keep the GitHub repository private until the project owner explicitly approves public visibility.
+- Do not add GitHub Actions workflows.
+
+## Open code-review findings (2026-11-12)
+
+Found by reading the code on 2026-11-12; nothing has been fixed. Parked until the owner finishes his manual test. Fix only what he confirms on screen. "Verified" means checked in the code and r170 source; the rest are reviewer findings or suspicions not yet seen in a browser.
+
+- Medium (verified): new pieces are rejected only by centroid, so taps near an old hole make pieces overlapping old ones (reviewer probe: 190 of 197).
+- Medium (verified): cells under 0.004 m^2 are skipped before the mask is cut, leaving flat snow patches floating over water (reviewer probe: 54% of cracks).
+- Low: a quick two-finger pinch counts as a tap.
+- Flicker (suspicion): resting piece tops sit at y=0, same as the sheet, so hole rims may z-fight; crack canvas re-uploads every growing frame (stutter).
+- Low (verified): `shadow.radius` does nothing with `PCFSoftShadowMap` in r170; the soft branch never reads `shadowRadius`.
+- Low: `RGBELoader().load` has no onError, so a failed HDR shows no message and the blob URL is never revoked.
