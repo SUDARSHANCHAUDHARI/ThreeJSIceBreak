@@ -464,8 +464,31 @@ function withCracks(mat, repeat, offset) {
   return mat;
 }
 // The unbroken sheet: plane UVs run 0..1 across the 16 m square, so the snow repeats ZONE / TILE times.
+//
+// polygonOffset breaks a depth tie at the hole rims. A resting piece's snowy top sits at y = 0 because
+// that is the physics -- it floats AREAL / RHO_WATER deep, so its top ends level with the unbroken ice --
+// and this plane is also at y = 0, so the two are exactly coplanar. The mask cuts this sheet along the
+// same outline the piece was cut from, but the cut is one mask texel wide (1.56 cm) and softened by the
+// canvas's own edge antialiasing, so along that band both surfaces have fragments at the same depth.
+// With the default depthFunc of LessEqualDepth, and the two surfaces triangulated differently, which one
+// wins is decided by interpolation rounding per pixel: the rim fights.
+//
+// The fix belongs here and not in the physics. Nudging the piece or the plane apart would work -- depth
+// quantisation over the OrbitControls range is 0.0075 mm at 2.5 m to 0.119 mm at 10 m, so a few tenths of
+// a millimetre would clear it and still pass ice-check's 0.5 mm budget -- but it would make the "top ends
+// level with the unbroken ice" contract false in the code to fix something that is purely a render-order
+// tie. polygonOffset moves no geometry; it only biases this plane's depth.
+//
+// factor 1, units 1 are not tuned numbers: the GL spec defines the offset in multiples of the smallest
+// depth difference the implementation can resolve, so 1 is the smallest value guaranteed to have any
+// effect at all, and the factor multiplies the polygon's own maximum depth slope, which is what covers
+// the grazing angles this plane is mostly seen at. The sign pushes the sheet away from the camera, so
+// the floating piece wins the rim -- which is the right way round: the piece is what fills the hole.
 const sheet = new THREE.Mesh(new THREE.PlaneGeometry(ZONE, ZONE),
-  withCracks(new THREE.MeshStandardMaterial({ ...snowMaps(ZONE / TILE, 0), roughness: 1, alphaMap: maskTex, transparent: true, alphaTest: 0.02 }), 1, 0));
+  withCracks(new THREE.MeshStandardMaterial({
+    ...snowMaps(ZONE / TILE, 0), roughness: 1, alphaMap: maskTex, transparent: true, alphaTest: 0.02,
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+  }), 1, 0));
 sheet.rotation.x = -Math.PI / 2;
 sheet.receiveShadow = true;
 scene.add(sheet);
