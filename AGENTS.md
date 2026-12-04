@@ -15,6 +15,7 @@ ThreeJSIceBreak is a single static page, `index.html`, plus six files in `textur
 - The light is Poly Haven's Winter Lake 01 HDRI (CC0), stored as base64 text in `textures/winter_lake_01_1k.hdr.b64.txt`. The page fetches it, decodes it to bytes and loads it with `RGBELoader` from a blob URL into `scene.environment`. No `RoomEnvironment`.
 - The visible lake is `textures/winter_lake_01_4k.jpg` (at most 4096 × 2048) on a `GroundedSkybox` whose ground sits just under the water. The shadow light and the water's sun glint point from `SUN`, the HDR's brightest pixels. If the HDR changes, find the new direction with `checks/hdr-check.mjs` and update `SUN`.
 - The snow is Poly Haven Snow 02 (`snow_02_diff_2k.jpg`, `snow_02_nor_gl_1k.jpg`, `snow_02_rough_1k.jpg`) and the water normals are three.js's `waternormals.jpg` (MIT). They load from `textures/` by relative path; keep them next to `index.html`. No canvas-painted surface where a photo texture exists.
+- Shadow softness comes from `PCFSoftShadowMap`'s own fixed one-texel kernel. Do not set `shadow.radius` on the sun: r170 ignores it under that filter. Softening the shadows means changing `shadowMap.type`, which changes every shadow edge in the scene.
 - The hamburger button opens and closes the settings with correct `aria-expanded`.
 - `prefers-reduced-motion` draws the cracks at once and stops the water moving.
 - When WebGL is unavailable, the page shows the `#nogl` message instead of a blank screen.
@@ -69,5 +70,5 @@ Found by reading the code on 2026-11-12; nothing has been fixed. Parked until th
 - ~~Medium (verified): cells under 0.004 m^2 are skipped before the mask is cut, leaving flat snow patches floating over water (reviewer probe: 54% of cracks).~~ **Fixed 2026-12-04.** `breakOut` cuts the mask and records the hole before it tests the area or the piece cap, and the cap no longer breaks out of the cell loop. Covered by `checks/hole-check.mjs`.
 - Low: a quick two-finger pinch counts as a tap.
 - Flicker (suspicion): resting piece tops sit at y=0, same as the sheet, so hole rims may z-fight; crack canvas re-uploads every growing frame (stutter).
-- Low (verified): `shadow.radius` does nothing with `PCFSoftShadowMap` in r170; the soft branch never reads `shadowRadius`.
+- ~~Low (verified): `shadow.radius` does nothing with `PCFSoftShadowMap` in r170; the soft branch never reads `shadowRadius`.~~ **Fixed 2026-12-04.** Confirmed in the r170 shader: `getShadow`'s `SHADOWMAP_TYPE_PCF_SOFT` branch uses a bare `texelSize` and never reads `shadowRadius`, which appears only in the `SHADOWMAP_TYPE_PCF` branch. The dead line was deleted and a comment left in its place.
 - Low: `RGBELoader().load` has no onError, so a failed HDR shows no message and the blob URL is never revoked.
