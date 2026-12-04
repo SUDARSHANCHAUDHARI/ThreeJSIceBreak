@@ -12,6 +12,7 @@ ThreeJSIceBreak is a single static page, `index.html`, plus six files in `textur
 - A crack cell breaks out only where the ice is still solid: `cellOverOpenWater` rejects any overlap with an existing hole, not just a centroid inside one. Where a new crack reaches into an old hole, the cells that reach in are left alone.
 - Every cell that does break out becomes a hole in the mask, whether or not it also floats as a piece. `breakOut` cuts the mask before it tests the piece area or the piece cap, or the snow of a cell too small to float stays standing over open water.
 - Tapping the ice cracks it; tapping a floating piece pushes it under; tapping open water rocks the nearby pieces. Enter cracks the ice near the middle.
+- Pointers are tracked per `pointerId` in `downs`, never in one shared object, and a gesture that ever had two fingers down taps on neither release. A single `down` lets the second finger of a pinch overwrite the first, and the release then gets measured against the wrong start point.
 - The light is Poly Haven's Winter Lake 01 HDRI (CC0), stored as base64 text in `textures/winter_lake_01_1k.hdr.b64.txt`. The page fetches it, decodes it to bytes and loads it with `RGBELoader` from a blob URL into `scene.environment`. No `RoomEnvironment`.
 - The visible lake is `textures/winter_lake_01_4k.jpg` (at most 4096 × 2048) on a `GroundedSkybox` whose ground sits just under the water. The shadow light and the water's sun glint point from `SUN`, the HDR's brightest pixels. If the HDR changes, find the new direction with `checks/hdr-check.mjs` and update `SUN`.
 - The snow is Poly Haven Snow 02 (`snow_02_diff_2k.jpg`, `snow_02_nor_gl_1k.jpg`, `snow_02_rough_1k.jpg`) and the water normals are three.js's `waternormals.jpg` (MIT). They load from `textures/` by relative path; keep them next to `index.html`. No canvas-painted surface where a photo texture exists.
@@ -46,7 +47,11 @@ node hdr-check.mjs              # exit 0: the HDR text decodes to a 2:1 image; p
 node hdr-check.mjs --control    # exit 1: the same bytes without the Radiance header must fail
 node hole-check.mjs             # exit 0: the overlap test on hand-worked shapes, then overlapping taps break out no cell over open water, and breakOut cuts the mask first
 node hole-check.mjs --control   # exit 1: the old centroid-only rule floats pieces on open water
+node tap-check.mjs              # exit 0: ten recorded gestures through the page's own pointer handlers
+node tap-check.mjs --control    # exit 1: the single-`down` handler, which taps on three pinch shapes
 ```
+
+`tap-check.mjs` runs the page's own `pointerdown`/`pointerup`/`pointercancel` listeners against stub pointer events, so keep the `const downs = new Map();` block intact and above `function tap()`.
 
 `hole-check.mjs` runs the page's own `iceCrack` and `cellOverOpenWater` over pairs of overlapping cracks and measures each accepted cell's overlap by sampling points with `inPoly`, so the measurement does not go through the rule being checked.
 
@@ -68,7 +73,7 @@ Found by reading the code on 2026-11-12; nothing has been fixed. Parked until th
 
 - ~~Medium (verified): new pieces are rejected only by centroid, so taps near an old hole make pieces overlapping old ones (reviewer probe: 190 of 197).~~ **Fixed 2026-12-04.** `cellOverOpenWater` tests the whole outline. Covered by `checks/hole-check.mjs`, whose control reproduces the defect: 474 of 3510 cells over open water, the worst more than half submerged.
 - ~~Medium (verified): cells under 0.004 m^2 are skipped before the mask is cut, leaving flat snow patches floating over water (reviewer probe: 54% of cracks).~~ **Fixed 2026-12-04.** `breakOut` cuts the mask and records the hole before it tests the area or the piece cap, and the cap no longer breaks out of the cell loop. Covered by `checks/hole-check.mjs`.
-- Low: a quick two-finger pinch counts as a tap.
+- ~~Low: a quick two-finger pinch counts as a tap.~~ **Fixed 2026-12-04, and the defect is narrower than it was written.** `down` was a single object with no `pointerId`, so the second `pointerdown` of a pinch overwrote the first and a release was measured against the *other* finger's start. A wide spread or squeeze was rejected by that accident — the far finger's start is tens of pixels away, past the 8-pixel limit — so only three shapes cracked the ice: fingers starting close together and pinched a little, either direction, and a second finger tapped down and up while the first is held. Pointers are now tracked per `pointerId` and any gesture that ever had two fingers down taps on neither release. Covered by `checks/tap-check.mjs`, which replays ten gestures through the page's own handlers; its `--control` fails on exactly those three and passes the other seven.
 - Flicker (suspicion): resting piece tops sit at y=0, same as the sheet, so hole rims may z-fight; crack canvas re-uploads every growing frame (stutter).
 - ~~Low (verified): `shadow.radius` does nothing with `PCFSoftShadowMap` in r170; the soft branch never reads `shadowRadius`.~~ **Fixed 2026-12-04.** Confirmed in the r170 shader: `getShadow`'s `SHADOWMAP_TYPE_PCF_SOFT` branch uses a bare `texelSize` and never reads `shadowRadius`, which appears only in the `SHADOWMAP_TYPE_PCF` branch. The dead line was deleted and a comment left in its place.
-- Low: `RGBELoader().load` has no onError, so a failed HDR shows no message and the blob URL is never revoked.
+- ~~Low: `RGBELoader().load` has no onError, so a failed HDR shows no message and the blob URL is never revoked.~~ **Fixed 2026-12-04.** The fetch's own `.catch` cannot see a loader failure, so a bad decode was silent and the blob URL leaked. The handler revokes the URL and says the ice will not refract the room.
