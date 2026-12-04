@@ -360,6 +360,11 @@ fetch('textures/winter_lake_01_1k.hdr.b64.txt')
       hdr.mapping = THREE.EquirectangularReflectionMapping;
       scene.environment = hdr;
       URL.revokeObjectURL(url);
+    }, undefined, (err) => {
+      // Without this the blob URL leaks and a bad decode is silent: the ice loses the light it
+      // refracts and nothing says why. The fetch's own .catch cannot see a RGBELoader failure.
+      URL.revokeObjectURL(url);
+      console.error('Ice Break: the HDR did not decode; the ice will not refract the room.', err);
     });
   })
   .catch((err) => console.error('Ice Break: textures/winter_lake_01_1k.hdr.b64.txt did not load.', err));
@@ -623,12 +628,29 @@ const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 const icePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const hitPt = new THREE.Vector3();
-let down = null;
-canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+/* One entry per finger, keyed by pointerId. A single `down` object could not tell fingers apart: the
+   second pointerdown of a pinch overwrote the first, so a release was measured against the OTHER
+   finger's start. A wide spread or squeeze was rejected by that accident -- the far finger's start is
+   tens of pixels away -- but three shapes cracked the ice: fingers starting close together and pinched
+   a little (either way), and a second finger tapped down and up while the first is held, which looks
+   exactly like a tap and can only be told apart by knowing another finger is down.
+   Two fingers are never a tap, so the moment a second goes down both are marked and neither release
+   taps -- including when one finger lifts and the other is released on its own afterwards.
+   Measured by checks/tap-check.mjs, which replays all three against both handlers. */
+const downs = new Map();
+canvas.addEventListener('pointerdown', (e) => {
+  downs.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now(), multi: downs.size > 0 });
+  if (downs.size > 1) for (const d of downs.values()) d.multi = true;
+});
+// A cancelled pointer never becomes a tap, and must not be left in the map to mark the next gesture.
+for (const ev of ['pointercancel', 'lostpointercapture']) {
+  canvas.addEventListener(ev, (e) => { downs.delete(e.pointerId); });
+}
 canvas.addEventListener('pointerup', (e) => {
-  if (!down) return;
+  const down = downs.get(e.pointerId);
+  downs.delete(e.pointerId);
+  if (!down || down.multi) return;
   const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y), ms = performance.now() - down.t;
-  down = null;
   if (moved > 8 || ms > 450) return;   // that was a drag to look around
   const rect = canvas.getBoundingClientRect();
   ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
