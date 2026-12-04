@@ -303,6 +303,43 @@ function inPoly(x, z, poly) {
   }
   return inside;
 }
+function polyBox(poly) {
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (const [x, z] of poly) {
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (z < z0) z0 = z;
+    if (z > z1) z1 = z;
+  }
+  return [x0, z0, x1, z1];
+}
+// Proper crossing only: touching along an edge or at a corner is not a crossing, so cells that merely
+// share a boundary with a hole are left alone.
+function segsCross(p, q, r, s) {
+  const side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  return (side(p, q, r) > 0) !== (side(p, q, s) > 0) && (side(r, s, p) > 0) !== (side(r, s, q) > 0);
+}
+// Do two outlines share any area at all? Boxes first, then a corner of either inside the other, and
+// finally crossing edges, which is the only way two polygons can overlap with no corner of either one
+// inside the other (two crossed wedges).
+function polysOverlap(a, b) {
+  const ba = polyBox(a), bb = polyBox(b);
+  if (ba[0] > bb[2] || bb[0] > ba[2] || ba[1] > bb[3] || bb[1] > ba[3]) return false;
+  for (const [x, z] of a) if (inPoly(x, z, b)) return true;
+  for (const [x, z] of b) if (inPoly(x, z, a)) return true;
+  for (let i = 0; i < a.length; i++) {
+    const p = a[i], q = a[(i + 1) % a.length];
+    for (let j = 0; j < b.length; j++) if (segsCross(p, q, b[j], b[(j + 1) % b.length])) return true;
+  }
+  return false;
+}
+// A cell may only break out where the ice is still solid. Its centroid is not enough to decide that:
+// a cell can have its centroid on solid ice and still lie half over an old hole, which floats a piece
+// on open water and paints that hole's snow back into the mask.
+function cellOverOpenWater(poly, open) {
+  for (const h of open) if (polysOverlap(poly, h)) return true;
+  return false;
+}
 
 
 /* ---------- light and surroundings: a real photographed frozen lake ----------
@@ -512,19 +549,22 @@ function addWall(outline, before) {
 }
 function breakOut(g) {
   const before = holes.slice();
-  let made = 0;
+  let opened = 0;
   for (const poly of g.cells) {
-    if (pieces.length >= MAX_PIECES) break;
     if (poly.some(([px, pz]) => Math.hypot(px, pz) > PIECE_R)) continue;
-    const slab = slabFrom(poly);
-    if (slab.area < 0.004) continue;
-    if (before.some((h) => inPoly(slab.cx, slab.cz, h))) continue;   // already open water there
+    if (cellOverOpenWater(poly, before)) continue;   // already open water there
+    // The cell is ice that has just become water, so the mask is cut here whatever happens below.
+    // Cutting it only for cells that also float as a piece left tiny patches of snow standing over
+    // open water: a cell too small to float, or one past the piece cap, is still a hole.
     holes.push(poly);
-    made++;
+    opened++;
     maskX.fillStyle = '#000';
     maskX.beginPath();
     poly.forEach(([px, pz], k) => { const [mx, my] = toMaskPx(px, pz); if (k) maskX.lineTo(mx, my); else maskX.moveTo(mx, my); });
     maskX.closePath(); maskX.fill();
+    const slab = slabFrom(poly);
+    if (slab.area < 0.004) continue;          // a sliver: open water, but no piece of its own
+    if (pieces.length >= MAX_PIECES) continue;
     // Shape in (x, -z), extruded up, so its top UVs are world (x, -z).
     const shape = new THREE.Shape(poly.map(([px, pz]) => new THREE.Vector2(px, -pz)));
     const geo = new THREE.ExtrudeGeometry(shape, { depth: T, bevelEnabled: false, curveSegments: 1 });
@@ -545,7 +585,7 @@ function breakOut(g) {
     push(b, new THREE.Vector3(g.x, 0, g.z).lerp(b.pos, 0.6), 0.22 * near * settings.force);
     pieces.push(b);
   }
-  if (made) addWall(g.outline, before);
+  if (opened) addWall(g.outline, before);
   maskTex.needsUpdate = true;
 }
 // A downward push of size dv at world point p: the piece sinks a little and tips.

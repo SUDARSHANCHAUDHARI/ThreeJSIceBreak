@@ -9,6 +9,8 @@ ThreeJSIceBreak is a single static page, `index.html`, plus six files in `textur
 - Lake ice is 12 cm thick under 1.5 cm of snow; ice 917 kg/m³, snow 300 kg/m³, water 1000 kg/m³. A flat loose piece settles `AREAL / RHO_WATER` deep, so its snowy top ends level with the unbroken ice.
 - A loose piece bobs at its natural period, about 0.679 s for this ice, and a tilted piece rights itself and comes to rest flat.
 - Crack pieces tile the hole exactly (their areas sum to the outline's area) and no piece crosses itself.
+- A crack cell breaks out only where the ice is still solid: `cellOverOpenWater` rejects any overlap with an existing hole, not just a centroid inside one. Where a new crack reaches into an old hole, the cells that reach in are left alone.
+- Every cell that does break out becomes a hole in the mask, whether or not it also floats as a piece. `breakOut` cuts the mask before it tests the piece area or the piece cap, or the snow of a cell too small to float stays standing over open water.
 - Tapping the ice cracks it; tapping a floating piece pushes it under; tapping open water rocks the nearby pieces. Enter cracks the ice near the middle.
 - The light is Poly Haven's Winter Lake 01 HDRI (CC0), stored as base64 text in `textures/winter_lake_01_1k.hdr.b64.txt`. The page fetches it, decodes it to bytes and loads it with `RGBELoader` from a blob URL into `scene.environment`. No `RoomEnvironment`.
 - The visible lake is `textures/winter_lake_01_4k.jpg` (at most 4096 × 2048) on a `GroundedSkybox` whose ground sits just under the water. The shadow light and the water's sun glint point from `SUN`, the HDR's brightest pixels. If the HDR changes, find the new direction with `checks/hdr-check.mjs` and update `SUN`.
@@ -41,9 +43,13 @@ node ice-check.mjs              # exit 0: settle depth, bob period, a tilted pie
 node ice-check.mjs --control    # exit 1: ice and water densities swapped in the page code must fail
 node hdr-check.mjs              # exit 0: the HDR text decodes to a 2:1 image; prints the sun direction
 node hdr-check.mjs --control    # exit 1: the same bytes without the Radiance header must fail
+node hole-check.mjs             # exit 0: the overlap test on hand-worked shapes, then overlapping taps break out no cell over open water, and breakOut cuts the mask first
+node hole-check.mjs --control   # exit 1: the old centroid-only rule floats pieces on open water
 ```
 
-`ice-check.mjs` cuts the page's own code from "physics" up to "light" and runs it, so keep those two section comments. `hdr-check.mjs` also takes the text path and the original Poly Haven `.hdr` to confirm they match byte for byte.
+`hole-check.mjs` runs the page's own `iceCrack` and `cellOverOpenWater` over pairs of overlapping cracks and measures each accepted cell's overlap by sampling points with `inPoly`, so the measurement does not go through the rule being checked.
+
+`ice-check.mjs` and `hole-check.mjs` cut the page's own code from "physics" up to "light" and run it, so keep those two section comments. `hdr-check.mjs` also takes the text path and the original Poly Haven `.hdr` to confirm they match byte for byte.
 
 A shader or WebGL error does not show up in these checks. It only appears in the browser console, so serve the folder (`python3 -m http.server`) and ask the owner to confirm the render. Do not use browser automation, screenshots, recordings or traces unless the project owner explicitly authorizes that exact action in the current request.
 
@@ -59,8 +65,8 @@ A shader or WebGL error does not show up in these checks. It only appears in the
 
 Found by reading the code on 2026-11-12; nothing has been fixed. Parked until the owner finishes his manual test. Fix only what he confirms on screen. "Verified" means checked in the code and r170 source; the rest are reviewer findings or suspicions not yet seen in a browser.
 
-- Medium (verified): new pieces are rejected only by centroid, so taps near an old hole make pieces overlapping old ones (reviewer probe: 190 of 197).
-- Medium (verified): cells under 0.004 m^2 are skipped before the mask is cut, leaving flat snow patches floating over water (reviewer probe: 54% of cracks).
+- ~~Medium (verified): new pieces are rejected only by centroid, so taps near an old hole make pieces overlapping old ones (reviewer probe: 190 of 197).~~ **Fixed 2026-12-04.** `cellOverOpenWater` tests the whole outline. Covered by `checks/hole-check.mjs`, whose control reproduces the defect: 474 of 3510 cells over open water, the worst more than half submerged.
+- ~~Medium (verified): cells under 0.004 m^2 are skipped before the mask is cut, leaving flat snow patches floating over water (reviewer probe: 54% of cracks).~~ **Fixed 2026-12-04.** `breakOut` cuts the mask and records the hole before it tests the area or the piece cap, and the cap no longer breaks out of the cell loop. Covered by `checks/hole-check.mjs`.
 - Low: a quick two-finger pinch counts as a tap.
 - Flicker (suspicion): resting piece tops sit at y=0, same as the sheet, so hole rims may z-fight; crack canvas re-uploads every growing frame (stutter).
 - Low (verified): `shadow.radius` does nothing with `PCFSoftShadowMap` in r170; the soft branch never reads `shadowRadius`.
