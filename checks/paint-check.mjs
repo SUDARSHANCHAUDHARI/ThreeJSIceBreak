@@ -1,36 +1,36 @@
-// What the crack canvas costs to upload, and guards against the two tempting ways of making it cheaper
-// that would trade a stutter for visible aliasing.
+// Cracks reach the GPU as the rectangle that was drawn on, not as the whole canvas, and nothing that was
+// drawn is left out of that rectangle.
 //
-// AGENTS.md carried "crack canvas re-uploads every growing frame (stutter)" as a suspicion with no
-// number against it. This puts the number there, from the page's own constants, so the finding can be
-// argued about as engineering instead of a hunch. It does NOT fix the cost: every way of doing that
-// needs a GPU to verify, for reasons the AGENTS.md entry sets out.
+// The page used to set `crackTex.needsUpdate` on every growing frame, re-sending 2048 x 2048 RGBA each
+// time. It now grows a dirty rectangle in `drawSeg` and copies only that with copyTextureToTexture.
+// A wrong rectangle is silent on screen until a crack is missing or in the wrong place, so this runs the
+// page's own drawSeg and uploadCracks over real cracks from iceCrack and checks:
 //
-// The two things it does enforce:
+//  1. Every stroke of a frame lies inside the rectangle that frame uploads, the patch is read from that
+//     same rectangle of the crack canvas, and it lands there in the flipped texture.
+//  2. The upload stays gated on the frame loop's `paint` flag, set only where drawSeg runs, and the frame
+//     loop never re-sends a whole canvas.
+//  3. Mipmaps stay ON for the crack texture: the shader samples it with a plain
+//     `texture2D(tCrack, vCrackUv)`, so without them the cracks would alias and crawl.
 //
-//  1. The upload stays GATED. `crackTex.needsUpdate = true` must sit behind the frame loop's `paint`
-//     flag, so a frame that drew no new crack segment uploads nothing. Dropping the flag would make the
-//     page upload 16 MiB every frame forever, not only while a crack is growing -- a far worse version
-//     of the finding, and an easy thing to do by accident when editing the loop.
-//  2. Mipmaps stay ON for the crack texture. The obvious way to cut the cost is
-//     `generateMipmaps = false`, which removes the chain rebuild -- but the shader samples the canvas
-//     with a plain `texture2D(tCrack, vCrackUv)`, i.e. implicit LOD, so without mipmaps the cracks would
-//     alias and crawl under minification. The finding being chased here is a flicker; "fixing" it that
-//     way swaps a stutter for a shimmer. Same for a NearestFilter minFilter.
-//
-// Usage, from checks/: node paint-check.mjs [--control-ungated] [--control-nomips]
-// --control-ungated moves the upload out from behind `paint`, which must fail.
+// Usage, from checks/: node paint-check.mjs [--control-ungated|--control-nomips|--control-noflip|--control-nopad]
+// --control-ungated re-sends the whole canvas every frame, which must fail.
 // --control-nomips turns the crack texture's mipmaps off, which must fail.
+// --control-noflip places the patch without allowing for flipY, which must fail.
+// --control-nopad drops the stroke width from the rectangle, which must fail.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import * as THREE from './vendor/three.module.js';
 
 const src = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const ungated = process.argv.includes('--control-ungated');
-const nomips = process.argv.includes('--control-nomips');
+const has = (flag) => process.argv.includes(flag);
 
 let code = src;
-if (ungated) code = code.replace('if (paint) crackTex.needsUpdate = true;', 'crackTex.needsUpdate = true;');
-if (nomips) code = code.replace('const crackTex = new THREE.CanvasTexture(crackC);', 'const crackTex = new THREE.CanvasTexture(crackC);\ncrackTex.generateMipmaps = false;');
+const swap = (from, to) => { assert.ok(code.includes(from), `control: not found in the page: ${from}`); code = code.replace(from, to); };
+if (has('--control-ungated')) swap('if (paint) uploadCracks();', 'crackTex.needsUpdate = true;');
+if (has('--control-nomips')) swap('const crackTex = new THREE.CanvasTexture(crackC);', 'const crackTex = new THREE.CanvasTexture(crackC);\ncrackTex.generateMipmaps = false;');
+if (has('--control-noflip')) swap('patchAt.set(x0, CRACK_PX - y0 - h)', 'patchAt.set(x0, y0)');
+if (has('--control-nopad')) swap('const pad = 7;', 'const pad = 0;');
 
 const num = (re, what) => { const m = code.match(re); assert.ok(m, `${what} not found in the page`); return Number(m[1]); };
 const CRACK_PX = num(/CRACK_PX = (\d+)/, 'CRACK_PX');
@@ -40,9 +40,8 @@ const CRACK_SPEED = num(/const CRACK_SPEED = (\d+)/, 'CRACK_SPEED');
 
 /* ---------- 1: the upload is gated on something actually having been drawn ---------- */
 assert.ok(
-  /if \(paint\) crackTex\.needsUpdate = true;/.test(code),
-  'the crack upload is no longer behind the frame loop\'s `paint` flag, so every frame now uploads the whole'
-  + ` ${CRACK_PX}x${CRACK_PX} canvas whether or not a crack grew`,
+  /if \(paint\) uploadCracks\(\);/.test(code),
+  'the crack upload is no longer the dirty rectangle behind the frame loop\'s `paint` flag',
 );
 // And `paint` must only be set where a segment was actually drawn, or the flag is decoration.
 const paintSets = [...code.matchAll(/paint = true/g)].length;
@@ -55,8 +54,8 @@ assert.ok(
 const frameStart = code.indexOf('function frame(now)');
 assert.ok(frameStart > 0, 'the page no longer has `function frame(now)`');
 assert.ok(
-  !/maskTex\.needsUpdate/.test(code.slice(frameStart)),
-  'the mask texture is now uploaded from the frame loop; it only changes when a cell breaks out',
+  !/(maskTex|crackTex)\.needsUpdate/.test(code.slice(frameStart)),
+  'the frame loop re-sends a whole canvas; the mask only changes when a cell breaks out and cracks go by rectangle',
 );
 
 /* ---------- 2: mipmaps stay on, because the shader samples with implicit LOD ---------- */
@@ -76,15 +75,62 @@ assert.ok(
   + ' generateMipmaps off',
 );
 
+/* ---------- 3: the rectangle really covers what was drawn, and lands where it came from ---------- */
+const cut = (from, to) => { const a = code.indexOf(from), b = code.indexOf(to, a); assert.ok(a >= 0 && b > a, `section not found: ${from}`); return code.slice(a, b); };
+const cracks = new Function('THREE', `${cut('/* ---------- physics', '/* ---------- light')}; return { iceCrack };`)(THREE);
+const drawing = cut('// The part of crackC drawn on', '// The edge of a new hole');
+const toCrackPx = code.match(/const toCrackPx = .*;/)[0];
+
+let strokes = [], source = null, uploads = [], from = null;
+const crackC = {};
+const crackX = {
+  beginPath() {}, moveTo(x, y) { from = [x, y]; }, lineTo(x, y) { this.to = [x, y]; },
+  stroke() { strokes.push({ a: from, b: this.to, half: this.lineWidth / 2 }); },
+};
+const patch = {};
+const document = { createElement: () => Object.assign(patch, { getContext: () => ({ drawImage: (img, sx, sy, sw, sh, dx, dy, dw, dh) => { source = { img, sx, sy, sw, sh, dx, dy, dw, dh }; } }) }) };
+const renderer = { copyTextureToTexture: (s, d, region, at) => uploads.push({ d, region, x: at.x, y: at.y, w: s.image.width, h: s.image.height }) };
+const crackTex = {};
+const { drawSeg, uploadCracks } = new Function('THREE', 'document', 'renderer', 'crackC', 'crackX', 'crackTex', 'CRACK_PX', 'ZONE',
+  `${toCrackPx}\n${drawing}\nreturn { drawSeg, uploadCracks };`)(THREE, document, renderer, crackC, crackX, crackTex, CRACK_PX, ZONE);
+
+const seeded = (seed) => { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); };
+let frames = 0, total = 0, worst = 0;
+for (let tap = 1; tap <= 60; tap++) {
+  const rand = seeded(tap * 7919);
+  const x = (rand() - 0.5) * 9, z = (rand() - 0.5) * 9, holeR = 0.55 + rand() * 0.35;
+  const segs = [];
+  for (const l of cracks.iceCrack(x, z, holeR, rand).lines) for (let s = 0; s + 1 < l.length; s++) segs.push({ a: l[s], b: l[s + 1], d: Math.hypot(l[s][0] - x, l[s][1] - z) });
+  segs.sort((p, q) => p.d - q.d);
+  for (let drawn = 0, t = 1; drawn < segs.length; t++) {
+    strokes = []; uploads = []; source = null;
+    while (drawn < segs.length && segs[drawn].d <= (t / 60) * CRACK_SPEED) drawSeg(segs[drawn++]);
+    if (!strokes.length) continue;
+    uploadCracks();
+    assert.equal(uploads.length, 1, 'a frame that drew a segment must upload exactly once');
+    const u = uploads[0], top = CRACK_PX - u.y - u.h;   // back to canvas rows
+    assert.deepEqual(source, { img: crackC, sx: u.x, sy: top, sw: u.w, sh: u.h, dx: 0, dy: 0, dw: u.w, dh: u.h },
+      'the patch was not read from the rectangle it is written to (flipY row order)');
+    assert.ok(u.d === crackTex && u.region === null, 'the whole patch goes into crackTex');
+    assert.ok([u.x, u.y, u.w, u.h].every(Number.isInteger) && u.x >= 0 && u.y >= 0 && u.x + u.w <= CRACK_PX && u.y + u.h <= CRACK_PX, 'rectangle off the texture');
+    for (const { a, b, half } of strokes) {
+      const reach = half + 1;   // round cap plus a pixel of antialiasing
+      assert.ok(Math.min(a[0], b[0]) - reach >= u.x && Math.max(a[0], b[0]) + reach <= u.x + u.w
+        && Math.min(a[1], b[1]) - reach >= top && Math.max(a[1], b[1]) + reach <= top + u.h,
+      `tap ${tap}: a ${half * 2} px stroke reaches outside the uploaded rectangle`);
+    }
+    frames++; total += u.w * u.h * 4; worst = Math.max(worst, u.w * u.h * 4);
+  }
+}
+strokes = []; uploads = [];
+uploadCracks();
+assert.equal(uploads.length, 0, 'with nothing drawn there is nothing to upload');
+
 /* ---------- the numbers ---------- */
-const bytes = CRACK_PX * CRACK_PX * 4;
-const mib = (b) => (b / 1048576).toFixed(1);
-console.log(`crack canvas ${CRACK_PX}x${CRACK_PX} RGBA = ${mib(bytes)} MiB per upload,`
-  + ` plus about ${mib(bytes / 3)} MiB of mip-chain writes`);
-console.log(`at 60 fps while a crack grows that is ${(bytes * 60 / 2 ** 30).toFixed(2)} GiB/s;`
-  + ` cracks run at ${CRACK_SPEED} m/s across a ${ZONE} m zone, so a tap costs roughly a second of it`);
+const full = CRACK_PX * CRACK_PX * 4;
+const mib = (b) => (b / 1048576).toFixed(2);
+console.log(`rectangle ok: ${frames} growing frames over 60 taps, every stroke inside its upload`);
+console.log(`upload per growing frame: mean ${mib(total / frames)} MiB, worst ${mib(worst)} MiB (the whole canvas is ${mib(full)} MiB)`);
 console.log(`mask canvas ${MASK_PX}x${MASK_PX} = ${mib(MASK_PX * MASK_PX * 4)} MiB, uploaded once per break-out, not per frame`);
-console.log(`texel sizes: crack ${(ZONE / CRACK_PX * 100).toFixed(2)} cm, mask ${(ZONE / MASK_PX * 100).toFixed(2)} cm`);
-console.log('\nupload ok: gated on a segment actually being drawn, mask stays out of the frame loop, mipmaps on');
-console.log('NOT measured here: whether this stutters on real hardware, or whether any cheaper upload is correct.');
+console.log('NOT measured here: the GPU still rebuilds the crack mip chain each growing frame, and nothing is rasterised.');
 console.log('icebreak paint-check: all passed');
