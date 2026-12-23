@@ -68,16 +68,9 @@ Requirements: a current browser with WebGL 2 and an internet connection. three.j
 Served by the shared **threejs-sites** Cloudflare Worker at
 **https://icebreak-three.sudarshantechlabs.com**. A push to `main` does not deploy: after a change, redeploy from the `stl-edge` repo.
 
-| Setting | Value |
-| --- | --- |
-| Production branch | `main` |
-| Framework preset | None |
-| Build command | (empty, there is no build) |
-| Build output directory | `/` |
-
 `_headers` adds the security headers. There is no `_redirects`: it is one page with no routes.
 
-**Visit counter.** `functions/api/visits.js` is a Cloudflare Pages Function at `/api/visits` (GET reads, POST adds one). The page counts one visit per browser per day and shows the total in the bottom-right corner. The count is stored in the shared D1 database `sudarshantechlabs-visits`, bound to the Pages project as `DB`, in the row `icebreak`; the table creates itself. Without the binding, or on a local server, the counter simply stays hidden.
+**Visit counter.** The `threejs-sites` Worker that serves the page also answers `/api/visits` (GET reads, POST adds one). The page counts one visit per browser per day and shows the total in the bottom-right corner. The count is stored in the shared D1 database `sudarshantechlabs-visits`, bound to the Worker as `DB`, in the row `icebreak`. On a local server the counter simply stays hidden. `functions/api/visits.js` is the older Cloudflare Pages version of the counter; it is kept in the repository but not deployed.
 
 ## License
 
