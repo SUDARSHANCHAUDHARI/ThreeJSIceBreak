@@ -40,8 +40,8 @@ Open the page through any static file server, not from the file system: it fetch
 ```sh
 git clone https://github.com/SUDARSHANCHAUDHARI/ThreeJSIceBreak.git
 cd ThreeJSIceBreak
-python3 -m http.server 8080
-# open http://localhost:8080
+python3 -m http.server -b 127.0.0.1 8080
+# open http://127.0.0.1:8080
 ```
 
 Requirements: a current browser with WebGL 2 and an internet connection. three.js and the fonts load from a CDN.
