@@ -21,7 +21,7 @@ ThreeJSIceBreak is a single static page, `index.html`, plus six files in `textur
 - The hamburger button opens and closes the settings with correct `aria-expanded`.
 - `prefers-reduced-motion` draws the cracks at once and stops the water moving.
 - When WebGL is unavailable, the page shows the `#nogl` message instead of a blank screen.
-- The owner has not approved the look yet. Change it only when asked, one part at a time. The 2026-12-23 change to how cracks are uploaded has not been seen in a browser, and approval of the changed page is pending.
+- The owner approved the current look on 2026-12-23, including that day's change to how cracks are uploaded. Change it only when asked, one part at a time.
 
 ## Verification
 
