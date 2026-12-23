@@ -575,6 +575,8 @@ function uploadCracks() {
   if (w <= 0 || h <= 0) return;
   patchC.width = w; patchC.height = h;
   patchX.drawImage(crackC, x0, y0, w, h, 0, 0, w, h);
+  // r170 skips activating slot 0 when crackTex is already bound there; the copy would hit another texture.
+  renderer.state.activeTexture(renderer.getContext().TEXTURE0);
   // crackTex is flipped (flipY), so its row 0 is the canvas's bottom row.
   renderer.copyTextureToTexture(patchTex, crackTex, null, patchAt.set(x0, CRACK_PX - y0 - h));
 }

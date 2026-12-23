@@ -13,11 +13,12 @@
 //  3. Mipmaps stay ON for the crack texture: the shader samples it with a plain
 //     `texture2D(tCrack, vCrackUv)`, so without them the cracks would alias and crawl.
 //
-// Usage, from checks/: node paint-check.mjs [--control-ungated|--control-nomips|--control-noflip|--control-nopad]
+// Usage, from checks/: node paint-check.mjs [--control-ungated|--control-nomips|--control-noflip|--control-nopad|--control-noslot]
 // --control-ungated re-sends the whole canvas every frame, which must fail.
 // --control-nomips turns the crack texture's mipmaps off, which must fail.
 // --control-noflip places the patch without allowing for flipY, which must fail.
 // --control-nopad drops the stroke width from the rectangle, which must fail.
+// --control-noslot leaves the active texture slot to chance before the copy, which must fail.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from './vendor/three.module.js';
@@ -31,6 +32,7 @@ if (has('--control-ungated')) swap('if (paint) uploadCracks();', 'crackTex.needs
 if (has('--control-nomips')) swap('const crackTex = new THREE.CanvasTexture(crackC);', 'const crackTex = new THREE.CanvasTexture(crackC);\ncrackTex.generateMipmaps = false;');
 if (has('--control-noflip')) swap('patchAt.set(x0, CRACK_PX - y0 - h)', 'patchAt.set(x0, y0)');
 if (has('--control-nopad')) swap('const pad = 7;', 'const pad = 0;');
+if (has('--control-noslot')) swap('renderer.state.activeTexture(renderer.getContext().TEXTURE0);', '');
 
 const num = (re, what) => { const m = code.match(re); assert.ok(m, `${what} not found in the page`); return Number(m[1]); };
 const CRACK_PX = num(/CRACK_PX = (\d+)/, 'CRACK_PX');
@@ -89,7 +91,18 @@ const crackX = {
 };
 const patch = {};
 const document = { createElement: () => Object.assign(patch, { getContext: () => ({ drawImage: (img, sx, sy, sw, sh, dx, dy, dw, dh) => { source = { img, sx, sy, sw, sh, dx, dy, dw, dh }; } }) }) };
-const renderer = { copyTextureToTexture: (s, d, region, at) => uploads.push({ d, region, x: at.x, y: at.y, w: s.image.width, h: s.image.height }) };
+// r170 binds the destination to slot 0 but skips making slot 0 active when it is already bound there, so
+// the page has to do it. Every frame below starts with another slot active, as a real render leaves it.
+const TEXTURE0 = 0x84C0;
+let slot = null;
+const renderer = {
+  getContext: () => ({ TEXTURE0 }),
+  state: { activeTexture: (s) => { slot = s; } },
+  copyTextureToTexture: (s, d, region, at) => {
+    assert.equal(slot, TEXTURE0, 'texture slot 0 is not active at the copy, so the patch goes to whatever texture is');
+    uploads.push({ d, region, x: at.x, y: at.y, w: s.image.width, h: s.image.height });
+  },
+};
 const crackTex = {};
 const { drawSeg, uploadCracks } = new Function('THREE', 'document', 'renderer', 'crackC', 'crackX', 'crackTex', 'CRACK_PX', 'ZONE',
   `${toCrackPx}\n${drawing}\nreturn { drawSeg, uploadCracks };`)(THREE, document, renderer, crackC, crackX, crackTex, CRACK_PX, ZONE);
@@ -103,7 +116,7 @@ for (let tap = 1; tap <= 60; tap++) {
   for (const l of cracks.iceCrack(x, z, holeR, rand).lines) for (let s = 0; s + 1 < l.length; s++) segs.push({ a: l[s], b: l[s + 1], d: Math.hypot(l[s][0] - x, l[s][1] - z) });
   segs.sort((p, q) => p.d - q.d);
   for (let drawn = 0, t = 1; drawn < segs.length; t++) {
-    strokes = []; uploads = []; source = null;
+    strokes = []; uploads = []; source = null; slot = TEXTURE0 + 3;
     while (drawn < segs.length && segs[drawn].d <= (t / 60) * CRACK_SPEED) drawSeg(segs[drawn++]);
     if (!strokes.length) continue;
     uploadCracks();
